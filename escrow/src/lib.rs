@@ -4873,13 +4873,14 @@ impl StarfundEscrow {
     /// the call succeeds only while no primary hash exists; use [`StarfundEscrow::append_attestation_digest`]
     /// for an append-only audit trail.
     ///
-    /// **Authorization:** [`InvoiceEscrow::admin`]. **Frontrunning:** whichever binding transaction lands
+    /// **Authorization:** [`InvoiceEscrow::admin`] and the current admin nonce (`expected_nonce`),
+    /// which is consumed on success. **Frontrunning:** whichever binding transaction lands
     /// first wins; observers must read on-chain state (or parse events) after finalityΓÇöthere is no replay lock.
     ///
     /// # Errors
     /// Emits typed [`EscrowError`] codes when the escrow is uninitialized or the primary digest has
     /// already been bound.
-    pub fn bind_primary_attestation_hash(env: Env, digest: BytesN<32>) {
+    pub fn bind_primary_attestation_hash(env: Env, digest: BytesN<32>, expected_nonce: u32) {
         let escrow = Self::load_escrow_require_admin(&env);
         ensure(
             &env,
@@ -4888,6 +4889,7 @@ impl StarfundEscrow {
                 .has(&DataKey::PrimaryAttestationHash),
             EscrowError::PrimaryAttestationAlreadyBound,
         );
+        Self::consume_admin_nonce(&env, expected_nonce);
         env.storage()
             .instance()
             .set(&DataKey::PrimaryAttestationHash, &digest);
@@ -4910,7 +4912,7 @@ impl StarfundEscrow {
     ///
     /// # Errors
     /// Emits typed [`EscrowError`] codes when the escrow is uninitialized or the append log is full.
-    pub fn append_attestation_digest(env: Env, digest: BytesN<32>) {
+    pub fn append_attestation_digest(env: Env, digest: BytesN<32>, expected_nonce: u32) {
         guard_not_legal_hold(&env, EscrowError::LegalHoldBlocksAttestations);
         guard_not_paused(
             &env,
@@ -4926,6 +4928,7 @@ impl StarfundEscrow {
             log.len() < MAX_ATTESTATION_APPEND_ENTRIES,
             EscrowError::AttestationAppendLogCapacityReached,
         );
+        Self::consume_admin_nonce(&env, expected_nonce);
         let idx = log.len();
         log.push_back(digest.clone());
         env.storage()
@@ -5546,7 +5549,7 @@ impl StarfundEscrow {
         .publish(&env);
     }
 
-    pub fn revoke_attestation_digest(env: Env, index: u32) {
+    pub fn revoke_attestation_digest(env: Env, index: u32, expected_nonce: u32) {
         guard_not_legal_hold(&env, EscrowError::LegalHoldBlocksAttestations);
         guard_not_paused(
             &env,
@@ -5567,6 +5570,7 @@ impl StarfundEscrow {
             EscrowError::AttestationAlreadyRevoked,
         );
 
+        Self::consume_admin_nonce(&env, expected_nonce);
         env.storage()
             .instance()
             .set(&DataKey::AttestationRevoked(index), &true);
@@ -5604,7 +5608,7 @@ impl StarfundEscrow {
     /// # Events
     /// One [`AttestationDigestRevoked`] event per newly revoked index, preserving the same event
     /// shape as the single-index entrypoint.
-    pub fn revoke_attestation_digests(env: Env, indices: Vec<u32>) {
+    pub fn revoke_attestation_digests(env: Env, indices: Vec<u32>, expected_nonce: u32) {
         guard_not_legal_hold(&env, EscrowError::LegalHoldBlocksAttestations);
         guard_not_paused(
             &env,
@@ -5626,6 +5630,7 @@ impl StarfundEscrow {
 
         let log = Self::load_attestation_log(&env);
 
+        Self::consume_admin_nonce(&env, expected_nonce);
         for i in 0..n {
             let index = indices.get(i).unwrap();
 
@@ -5772,7 +5777,7 @@ impl StarfundEscrow {
     /// # Errors
     /// - [`EscrowError::AttestationIndexOutOfRange`] if `index >= log.len()`.
     /// - [`EscrowError::AttestationNotRevoked`] if the index is not currently revoked.
-    pub fn unrevoke_attestation_digest(env: Env, index: u32) {
+    pub fn unrevoke_attestation_digest(env: Env, index: u32, expected_nonce: u32) {
         guard_not_legal_hold(&env, EscrowError::LegalHoldBlocksAttestations);
         guard_not_paused(
             &env,
@@ -5801,6 +5806,7 @@ impl StarfundEscrow {
         let escrow = Self::get_escrow(env.clone());
         escrow.admin.require_auth();
 
+        Self::consume_admin_nonce(&env, expected_nonce);
         env.storage()
             .instance()
             .remove(&DataKey::AttestationRevoked(index));
@@ -5843,7 +5849,7 @@ impl StarfundEscrow {
     /// # Events
     /// One [`AttestationDigestUnrevoked`] event per successfully unrevoked index, preserving the
     /// same event shape as the single-index entrypoint.
-    pub fn unrevoke_attestation_digests(env: Env, indices: Vec<u32>) {
+    pub fn unrevoke_attestation_digests(env: Env, indices: Vec<u32>, expected_nonce: u32) {
         guard_not_legal_hold(&env, EscrowError::LegalHoldBlocksAttestations);
         guard_not_paused(
             &env,
@@ -5869,6 +5875,7 @@ impl StarfundEscrow {
             .get(&DataKey::AttestationAppendLog)
             .unwrap_or_else(|| Vec::new(&env));
 
+        Self::consume_admin_nonce(&env, expected_nonce);
         for i in 0..n {
             let index = indices.get(i).unwrap();
 
