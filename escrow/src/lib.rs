@@ -10042,6 +10042,7 @@ impl StarfundEscrow {
     /// # Errors
     /// - [`EscrowError::PayerRecoveryNotOpen`] if status is not 0 or 1.
     /// - [`EscrowError::NewPayerSameAsCurrent`] if `new_payer == current payer`.
+    /// - [`EscrowError::AdminNonceMismatch`] if `expected_nonce` does not match the stored admin nonce.
     ///
     /// # Events
     /// Emits [`PayerRecoveryProposed`] carrying `invoice_id`, `current_payer`, and `pending_payer`.
@@ -10052,8 +10053,10 @@ impl StarfundEscrow {
         env: Env,
         new_payer: Address,
         validity_window_secs: Option<u64>,
+        expected_nonce: u32,
     ) -> Address {
         let escrow = Self::load_escrow_require_admin(&env);
+        Self::consume_admin_nonce(&env, expected_nonce);
 
         ensure(
             &env,
@@ -10164,14 +10167,16 @@ impl StarfundEscrow {
     ///
     /// # Errors
     /// - [`EscrowError::NoPendingPayer`] if no payer recovery proposal exists; nothing to cancel.
+    /// - [`EscrowError::AdminNonceMismatch`] if `expected_nonce` does not match the stored admin nonce.
     ///
     /// # Events
     /// Emits [`PendingPayerCancelled`] carrying `invoice_id` and `cancelled_pending`.
     ///
     /// # Returns
     /// Void (for admin acknowledgment; use the event or a separate read for the cancelled address).
-    pub fn cancel_pending_payer(env: Env) {
+    pub fn cancel_pending_payer(env: Env, expected_nonce: u32) {
         let escrow = Self::load_escrow_require_admin(&env);
+        Self::consume_admin_nonce(&env, expected_nonce);
 
         let pending: Option<Address> = env.storage().instance().get(&DataKey::PendingPayer);
         ensure(&env, pending.is_some(), EscrowError::NoPendingPayer);
@@ -10707,11 +10712,13 @@ impl StarfundEscrow {
     /// # Errors
     /// - [`EscrowError::EscrowNotInitialized`] if escrow storage is missing.
     /// - [`EscrowError::CallbackNotFound`] if no pending callback matches `origin` and `phase`.
+    /// - [`EscrowError::AdminNonceMismatch`] if `expected_nonce` does not match the stored admin nonce.
     ///
     /// # Returns
     /// The cancelled invocation nonce (`u64`).
-    pub fn cancel_callback(env: Env, origin: Address, phase: u32) -> u64 {
+    pub fn cancel_callback(env: Env, origin: Address, phase: u32, expected_nonce: u32) -> u64 {
         let escrow = Self::load_escrow_require_admin(&env);
+        Self::consume_admin_nonce(&env, expected_nonce);
 
         let pending = Self::pending_callback_nonces(&env);
         let mut cancelled: Option<u64> = None;
